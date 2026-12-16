@@ -32,10 +32,10 @@ csv_df = (
 # Test user data
 
 test_user_data = {
-    "house_value": 400000,
+    "house_value": 500000,
     "house_type": "D",
     "postcode": "GU2 9XH",
-    "county": "surrey"
+    "county": "SURREY"
 }
 
 similar_house_price_factor = 0.1
@@ -53,8 +53,6 @@ detached_houses = csv_df.filter(csv_df.house_type == 'D').agg(f.sum(csv_df.house
 
 
 # Local Data
-
-county_weights = {}
 
 # Group by county name and sum house values
 group_county_revenue = csv_df.groupBy("county").agg(
@@ -79,14 +77,50 @@ local_similar_priced_houses = similar_priced_houses.groupBy("county").agg(
 
 #.count().alias("local_similar_priced_houses").show()
 
-# weights =
+# weights:
+"""
+county, county_revenue, county_sold_quantity, |local_similar_priced_houses|total_county_properties|local_revenue_per_property | local_average_quantity_sold
+"""
 
 
 
 weights = group_county_revenue.join(group_county_quantity, on="county", how="inner").join(
-    local_similar_priced_houses, on="county", how="inner").join(local_total_properties, on="county", how="inner")
+    local_similar_priced_houses, on="county", how="left").join(local_total_properties, on="county", how="inner")
 
-weights.withColumn('local_revenue_per_property', weights.county_revenue / weights.county_sold_quantity).show()
+weights = weights.withColumn('local_revenue_per_property', weights.county_revenue / weights.total_county_properties)
+
+weights = weights.fillna(0, subset=["local_similar_priced_houses"])
+
+weights = weights.withColumn('local_average_quantity_sold', weights.county_sold_quantity / weights.total_county_properties)
+
+
+
+
+# Local revenue weight
+
+min_county_revenue = weights.select(f.min("local_revenue_per_property")).collect()[0][0]
+max_county_revenue = weights.select(f.max("local_revenue_per_property")).collect()[0][0]
+
+min_county_quantity = weights.select(f.min("local_average_quantity_property_sold")).collect()[0][0]
+max_county_quantity = weights.select(f.max("local_average_quantity_property_sold")).collect()[0][0]
+
+min_local_similar_priced_houses = weights.select(f.min("local_similar_priced_houses")).collect()[0][0]
+max_local_similar_priced_houses = weights.select(f.max("local_similar_priced_houses")).collect()[0][0]
+
+
+
+weights = weights.withColumn({
+    "local_revenue_weight": 1 + (((f.col("local_revenue_per_property") - min_county_revenue) / (max_county_revenue - min_county_revenue)) * 4),
+    "local_quantity_weight": 1 + (((f.col("local_average_quantity_property_sold") - min_county_quantity) / (max_county_quantity - min_county_quantity)) * 4),
+    "local_similar_priced_houses_weight": 1 + (((f.col("local_similar_priced_houses") - min_local_similar_priced_houses) / (max_local_similar_priced_houses - min_local_similar_priced_houses)) * 4)
+})
+
+weights.show()
+
+print(min_county_revenue)
+print("=======")
+print(max_county_revenue)
+
 
 
 csv_df.printSchema()
