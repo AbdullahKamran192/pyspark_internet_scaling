@@ -191,18 +191,68 @@ last_date = csv_df.select(f.max("date_sold")).collect()[0][0]
 
 postcode_district = test_user_data["postcode"].partition(" ")[0]
 
-df_dates_statistics = csv_df.select('date_sold')
+# df_dates_statistics = csv_df.select('date_sold')
 
-df_dates_statistics.show(50)
+# df_dates_statistics.show(50)
 
-df_dates_statistics = df_dates_statistics.withColumns({
-    "national_revenue": csv_df.filter(f.col("date_sold") == csv_df.date_sold).agg(f.sum(csv_df.house_value)).collect()[0][0],
-    "national_quantity": csv_df.filter(f.col("date_sold") == csv_df.date_sold).agg(f.count("*")),
-    "county_revenue": csv_df.filter(
-        (f.col("date_sold") == csv_df.date_sold) & (f.col("county") == test_user_data["county"])
-    ).agg(f.sum(csv_df.house_value)).collect()[0][0]
+# df_dates_statistics = df_dates_statistics.withColumns({
+#     "national_revenue": csv_df.filter(f.col("date_sold") == csv_df.date_sold).agg(f.sum(csv_df.house_value)).collect()[0][0],
+#     "national_quantity": csv_df.filter(f.col("date_sold") == csv_df.date_sold).agg(f.count("*")),
+#     "county_revenue": csv_df.filter(
+#         (f.col("date_sold") == csv_df.date_sold) & (f.col("county") == test_user_data["county"])
+#     ).agg(f.sum(csv_df.house_value)).collect()[0][0]
 
-})
+# })
+
+
+df_dates_statistics = csv_df.groupBy("date_sold").agg(
+    f.sum("house_value").alias("national_revenue"),
+    f.count("*").alias("national_quantity"),
+
+    f.sum(
+        f.when(f.col("county") == test_user_data["county"], f.col("house_value")).otherwise(0)
+    ).alias("county_revenue"),
+
+    f.sum(
+        f.when(f.col("county") == test_user_data["county"], 1).otherwise(0)
+    ).alias("county_quantity"),
+
+    f.sum(
+        f.when((house_value_low < f.col("house_value")) & (f.col("house_value") < house_value_high), 1).otherwise(0)
+    ).alias("county_similar_priced_quantity"),
+
+    # county house type quantity
+
+    f.sum(
+        f.when(f.col("county") == test_user_data["county"] & f.col("house_type") == "D", 1).otherwise(0)
+    ).alias("county_D_type"),
+
+    f.sum(
+        f.when(f.col("county") == test_user_data["county"] & f.col("house_type") == "S", 1).otherwise(0)
+    ).alias("county_S_type")
+
+
+
+
+    # postcode revenue
+
+    f.sum(
+        f.when(postcode_district == f.split(f.col("postcode"), ' ')[0], f.col("house_value")).otherwise(0)
+    ).alias("postcode_revenue")
+
+
+    #postcode_quantity
+
+    f.sum(
+        f.when(postcode_district == f.split(f.col("postcode"), ' ')[0], 1).otherwise(0)
+    ).alias("postcode_revenue")
+
+    #postcode_house_type_quantity
+
+
+
+    #postcode_similar_priced_quantity
+)
 
 
 
