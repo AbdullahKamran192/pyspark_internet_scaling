@@ -2,6 +2,17 @@ from pyspark.sql import SparkSession
 import sys
 from pyspark.sql import functions as f
 
+def calculate_weight(column, min_value, max_value):
+
+    if min_value == max_value:
+        return f.when(column.isNull(), 1).otherwise(3)
+
+    return f.when(column.isNull(), 1).otherwise(
+        f.round(
+            1 + (4 * ((column - min_value) / (max_value - min_value))), 2
+        )
+    )
+
 spark = SparkSession \
     .builder \
     .appName("Python Spark SQL basic example") \
@@ -91,7 +102,7 @@ weights = weights.withColumn('local_revenue_per_property', weights.county_revenu
 
 weights = weights.fillna(0, subset=["local_similar_priced_houses"])
 
-weights = weights.withColumn('local_average_quantity_sold', weights.county_sold_quantity / weights.total_county_properties)
+weights = weights.withColumn('local_average_quantity_property_sold', weights.county_sold_quantity / weights.total_county_properties)
 
 
 
@@ -109,21 +120,123 @@ max_local_similar_priced_houses = weights.select(f.max("local_similar_priced_hou
 
 
 
-weights = weights.withColumn({
-    "local_revenue_weight": 1 + (((f.col("local_revenue_per_property") - min_county_revenue) / (max_county_revenue - min_county_revenue)) * 4),
-    "local_quantity_weight": 1 + (((f.col("local_average_quantity_property_sold") - min_county_quantity) / (max_county_quantity - min_county_quantity)) * 4),
-    "local_similar_priced_houses_weight": 1 + (((f.col("local_similar_priced_houses") - min_local_similar_priced_houses) / (max_local_similar_priced_houses - min_local_similar_priced_houses)) * 4)
+weights = weights.withColumns({
+    "local_revenue_weight": calculate_weight(f.col("local_revenue_per_property"), min_county_revenue, max_county_revenue),
+    "local_quantity_weight": calculate_weight(f.col("local_average_quantity_property_sold"), min_county_quantity, max_county_quantity),
+    "local_similar_priced_houses_weight": calculate_weight(f.col("local_similar_priced_houses"), min_local_similar_priced_houses, max_local_similar_priced_houses)
 })
 
 weights.show()
 
-print(min_county_revenue)
-print("=======")
-print(max_county_revenue)
+
+# Local house type weights
+
+local_house_type_quantity = csv_df.groupBy("county").agg(
+    f.sum(f.when(f.col("house_type") == "D", 1).otherwise(0)).alias("D_type"),
+    f.sum(f.when(f.col("house_type") == "S", 1).otherwise(0)).alias("S_type"),
+    f.sum(f.when(f.col("house_type") == "T", 1).otherwise(0)).alias("T_type"),
+    f.sum(f.when(f.col("house_type") == "F", 1).otherwise(0)).alias("F_type"),
+    f.sum(f.when(f.col("house_type") == "O", 1).otherwise(0)).alias("O_type"),
+
+)
+
+local_house_type_quantity.show()
+
+min_max_house_types = local_house_type_quantity.select(
+    f.min(f.col("D_type")).alias("D_type_min"),
+    f.max(f.col("D_type")).alias("D_type_max"),
+    f.min(f.col("S_type")).alias("S_type_min"),
+    f.max(f.col("S_type")).alias("S_type_max"),
+    f.min(f.col("T_type")).alias("T_type_min"),
+    f.max(f.col("T_type")).alias("T_type_max"),
+    f.min(f.col("F_type")).alias("F_type_min"),
+    f.max(f.col("F_type")).alias("F_type_max"),
+    f.min(f.col("O_type")).alias("O_type_min"),
+    f.max(f.col("O_type")).alias("O_type_max")
+).collect()[0]
+
+
+local_house_type_weight = local_house_type_quantity.withColumns({
+    "D_type_weight": calculate_weight(
+        f.col("D_type"), min_max_house_types["D_type_min"], min_max_house_types["D_type_max"]
+    ),
+    "S_type_weight": calculate_weight(
+        f.col("S_type"), min_max_house_types["S_type_min"], min_max_house_types["S_type_max"]
+    ),
+    "T_type_weight": calculate_weight(
+        f.col("T_type"), min_max_house_types["T_type_min"], min_max_house_types["T_type_max"]
+    ),
+    "F_type_weight": calculate_weight(
+        f.col("F_type"), min_max_house_types["F_type_min"], min_max_house_types["F_type_max"]
+    ),
+    "O_type_weight": calculate_weight(
+        f.col("O_type"), min_max_house_types["O_type_min"], min_max_house_types["O_type_max"]
+    )
+})
+
+
+#************** DYNAMIC WEIGHTS HAVE BEEN CREATED/CALCULATED ************** "
+
+# date statistics. a dataframe with 365 rows (days), each row storing national, county and postcode district
+# data for that date.
+# Columns include  national_revenue, national_quantity, county_quantity, county_revenue, postcode_revenue, etc.
+# Only need data from user's county and postocode district, not other areas.
+
+
+# min/start date in the dataset
+start_date = csv_df.select(f.min("date_sold")).collect()[0][0]
+#max/last date in the dataset
+last_date = csv_df.select(f.max("date_sold")).collect()[0][0]
+
+
+postcode_district = test_user_data["postcode"].partition(" ")[0]
+
+df_dates_statistics = csv_df.select('date_sold')
+
+df_dates_statistics.show(50)
+
+df_dates_statistics = df_dates_statistics.withColumns({
+    "national_revenue": csv_df.filter(f.col("date_sold") == csv_df.date_sold).agg(f.sum(csv_df.house_value)).collect()[0][0],
+    "national_quantity": csv_df.filter(f.col("date_sold") == csv_df.date_sold).agg(f.count("*")),
+    "county_revenue": csv_df.filter(
+        (f.col("date_sold") == csv_df.date_sold) & (f.col("county") == test_user_data["county"])
+    ).agg(f.sum(csv_df.house_value)).collect()[0][0]
+
+})
 
 
 
-csv_df.printSchema()
+# df_dates = (
+#     spark.range(1)
+#     .select(
+#         f.explode(
+#             f.sequence(
+#                 f.to_date(f.lit(start_date)),
+#                 f.to_date(f.lit(last_date)),
+#                 f.expr("INTERVAL 1 DAY")
+#             )
+#         ).alias("date")
+#     )
+# )
+
+# df_dates.show(50)
+
+
+
+
+
+
+
+
+
+
+
+
+# Write weights dataframe to a csv file.
+
+# output_path = "file:///home/user/Desktop/pyspark/output"
+
+# weights.coalesce(1).write.csv(output_path, header=True, mode="overwrite")
 
 
 
