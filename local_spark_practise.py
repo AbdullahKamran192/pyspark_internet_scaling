@@ -13,6 +13,12 @@ def calculate_weight(column, min_value, max_value):
         )
     )
 
+def normalise_factor(factor_value, factor_total, factor_weight):
+    if factor_value == 0:
+        return 0
+    else:
+        return (factor_value / factor_total) * factor_weight
+
 spark = SparkSession \
     .builder \
     .appName("Python Spark SQL basic example") \
@@ -22,6 +28,8 @@ spark = SparkSession \
 spark.sparkContext.setLogLevel("ERROR")
 
 sc = spark.sparkContext
+
+national_weight = 1
 
 df = spark.createDataFrame([
     (2, "Alice", "Math"), (5, "Bob", "Physics"), (7, "Charlie", "Chemistry")],
@@ -175,6 +183,14 @@ local_house_type_weight = local_house_type_quantity.withColumns({
 })
 
 
+# output_path = "file:///home/user/Desktop/pyspark/weights"
+
+# weights.coalesce(1).write.csv(output_path, header=True, mode="overwrite")
+
+# output_path = "file:///home/user/Desktop/pyspark/house_type_weights"
+
+# local_house_type_weight.coalesce(1).write.csv(output_path, header=True, mode="overwrite")
+
 #************** DYNAMIC WEIGHTS HAVE BEEN CREATED/CALCULATED ************** "
 
 # date statistics. a dataframe with 365 rows (days), each row storing national, county and postcode district
@@ -217,20 +233,23 @@ df_dates_statistics = csv_df.groupBy("date_sold").agg(
         f.when(f.col("county") == test_user_data["county"], 1).otherwise(0)
     ).alias("county_quantity"),
 
+    # county similar priced quantity
+
     f.sum(
-        f.when((house_value_low < f.col("house_value")) & (f.col("house_value") < house_value_high), 1).otherwise(0)
+        f.when(
+            (f.col("county") == test_user_data["county"]) &
+            (house_value_low < f.col("house_value")) & 
+            (f.col("house_value") < house_value_high), 1).otherwise(0)
     ).alias("county_similar_priced_quantity"),
 
     # county house type quantity
 
     f.sum(
-        f.when(f.col("county") == test_user_data["county"] & f.col("house_type") == "D", 1).otherwise(0)
-    ).alias("county_D_type"),
-
-    f.sum(
-        f.when(f.col("county") == test_user_data["county"] & f.col("house_type") == "S", 1).otherwise(0)
-    ).alias("county_S_type")
-
+        f.when(
+            (f.col("county") == test_user_data["county"]) & (f.col("house_type") == test_user_data["house_type"]),
+            1
+        ).otherwise(0)
+    ).alias("county_house_type_quantity"),
 
 
 
@@ -238,21 +257,50 @@ df_dates_statistics = csv_df.groupBy("date_sold").agg(
 
     f.sum(
         f.when(postcode_district == f.split(f.col("postcode"), ' ')[0], f.col("house_value")).otherwise(0)
-    ).alias("postcode_revenue")
+    ).alias("postcode_revenue"),
 
 
     #postcode_quantity
 
     f.sum(
         f.when(postcode_district == f.split(f.col("postcode"), ' ')[0], 1).otherwise(0)
-    ).alias("postcode_revenue")
+    ).alias("postcode_quantity"),
 
     #postcode_house_type_quantity
 
-
+    f.sum(
+        f.when(
+            (f.split(f.col("postcode"), " ")[0] == postcode_district) &
+            (f.col("house_type") == test_user_data["house_type"]), 1
+        ).otherwise(0)
+    ).alias("postcode_house_type_quantity"),
 
     #postcode_similar_priced_quantity
+
+    f.sum(
+        f.when(
+            (f.split(f.col("postcode"), " ")[0] == postcode_district) &
+            (house_value_low < f.col("house_value")) &
+            (f.col("house_value") < house_value_high),1
+        ).otherwise(0)
+    ).alias("postcode_similar_priced_quantity")
 )
+
+
+df_dates_statistics =  df_dates_statistics.orderBy("date_sold")
+
+
+
+
+# Normalise date_statistics
+
+date_statistics_normalised = df_dates_statistics.select(
+    "date_sold",
+    ((f.col("national_revenue") / total_national_house_revenue) / 1).alias("national_revenue"),
+    ((f.col("national_quantity") / total_national_house_quantity) / 1).alias("national_quantity"),
+    (f.col("county_revenue") / weights.filter(weights.county == test_user_data["county"]).local_total_sold_revenue) / weights.local_revenue_weight
+)
+
 
 
 
@@ -284,9 +332,9 @@ df_dates_statistics = csv_df.groupBy("date_sold").agg(
 
 # Write weights dataframe to a csv file.
 
-# output_path = "file:///home/user/Desktop/pyspark/output"
+output_path = "file:///home/user/Desktop/pyspark/output"
 
-# weights.coalesce(1).write.csv(output_path, header=True, mode="overwrite")
+df_dates_statistics.coalesce(1).write.csv(output_path, header=True, mode="overwrite")
 
 
 
