@@ -14,8 +14,8 @@ def calculate_weight(column, min_value, max_value):
     )
 
 def normalise_factor(factor_value, factor_total, factor_weight):
-    if factor_value == 0:
-        return 0
+    if factor_total == 0:
+        return f.lit(0)
     else:
         return (factor_value / factor_total) * factor_weight
 
@@ -294,11 +294,35 @@ df_dates_statistics =  df_dates_statistics.orderBy("date_sold")
 
 # Normalise date_statistics
 
+user_county_weights = weights.filter(f.col("county") == test_user_data["county"]).collect()[0]
+user_house_type_weights = local_house_type_weight.filter(
+    f.col("county") == test_user_data["county"]
+).collect()[0]
+
+
 date_statistics_normalised = df_dates_statistics.select(
     "date_sold",
-    ((f.col("national_revenue") / total_national_house_revenue) / 1).alias("national_revenue"),
-    ((f.col("national_quantity") / total_national_house_quantity) / 1).alias("national_quantity"),
-    (f.col("county_revenue") / weights.filter(weights.county == test_user_data["county"]).local_total_sold_revenue) / weights.local_revenue_weight
+
+    normalise_factor(f.col("national_revenue"),total_national_house_revenue, national_weight).alias("national_revenue"),
+
+    normalise_factor(f.col("national_quantity"), total_national_house_quantity, national_weight).alias("national_quantity"),
+
+    normalise_factor(f.col("county_revenue"), user_county_weights["county_revenue"], user_county_weights["local_revenue_weight"]).alias("county_revenue"),
+
+    normalise_factor(f.col("county_quantity"), user_county_weights["county_quantity"], user_county_weights["local_quantity_weight"]).alias("county_quantity"),
+
+    normalise_factor(f.col("county_similar_priced_quantity"), user_county_weights["local_house_type_quantity"][test_user_data["house_type"]], user_county_weights["local_similar_rpiced_houses_weight"]),
+
+    # county_house_type_quantity
+
+
+
+    # postcode revenue
+
+    normalise_factor(f.col("postcode_revenue"))
+
+
+    #postcode quantity
 )
 
 
