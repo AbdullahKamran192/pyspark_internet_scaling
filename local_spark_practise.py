@@ -48,6 +48,8 @@ csv_df = (
     .toDF(*custom_columns)
 )
 
+csv_df = csv_df.withColumn("postcode_district", f.split(f.col("postcode"), " ")[0])
+
 # Test user data
 
 test_user_data = {
@@ -103,43 +105,119 @@ county, county_revenue, county_sold_quantity, |local_similar_priced_houses|total
 
 
 
-weights = group_county_revenue.join(group_county_quantity, on="county", how="inner").join(
+county_weights = group_county_revenue.join(group_county_quantity, on="county", how="inner").join(
     local_similar_priced_houses, on="county", how="left").join(local_total_properties, on="county", how="inner")
 
-weights = weights.withColumn('local_revenue_per_property', weights.county_revenue / weights.total_county_properties)
+county_weights = county_weights.withColumn('local_revenue_per_property', county_weights.county_revenue / county_weights.total_county_properties)
 
-weights = weights.fillna(0, subset=["local_similar_priced_houses"])
+county_weights = county_weights.fillna(0, subset=["local_similar_priced_houses"])
 
-weights = weights.withColumn('local_average_quantity_property_sold', weights.county_sold_quantity / weights.total_county_properties)
-
-
+county_weights = county_weights.withColumn('local_average_quantity_property_sold', county_weights.county_sold_quantity / county_weights.total_county_properties)
 
 
-# Local revenue weight
+# Postcode District Weights
 
-min_county_revenue = weights.select(f.min("local_revenue_per_property")).collect()[0][0]
-max_county_revenue = weights.select(f.max("local_revenue_per_property")).collect()[0][0]
+postcode_weights = csv_df.groupBy("postcode_district").agg(
+    f.sum("house_value").alias("postcode_revenue"),
 
-min_county_quantity = weights.select(f.min("local_average_quantity_property_sold")).collect()[0][0]
-max_county_quantity = weights.select(f.max("local_average_quantity_property_sold")).collect()[0][0]
+    f.count("*").alias("postcode_sold_quantity"),
 
-min_local_similar_priced_houses = weights.select(f.min("local_similar_priced_houses")).collect()[0][0]
-max_local_similar_priced_houses = weights.select(f.max("local_similar_priced_houses")).collect()[0][0]
+    f.sum(
+        f.when((house_value_low < f.col("house_value")) &
+               (f.col("house_value") < house_value_high), 1).otherwise(0)
+    ).alias("postcode_similar_priced_houses")
+)
+
+# Postcode minimum and maximum
+
+min_postcode_revenue = postcode_weights.select(f.min("postcode_revenue")).collect()[0][0]
+max_postcode_revenue = postcode_weights.select(f.max("postcode_revenue")).collect[0][0]
+
+min_postcode_quantity = postcode_weights.select(f.min("postcode_quantity")).collect()[0][0]
+max_postcode_quantity = postcode_weights.select(f.min("postcode_quantity")).collect()[0][0]
+
+min_postcode_similar_priced_houses = postcode_weights.select(f.min("postcode_similar_priced_houses")).collect()[0][0]
+max_postcode_similar_priced_houses = postcode_weights.select(f.min("postcode_similar_priced_houses")).collect()[0][0]
 
 
 
-weights = weights.withColumns({
-    "local_revenue_weight": calculate_weight(f.col("local_revenue_per_property"), min_county_revenue, max_county_revenue),
-    "local_quantity_weight": calculate_weight(f.col("local_average_quantity_property_sold"), min_county_quantity, max_county_quantity),
-    "local_similar_priced_houses_weight": calculate_weight(f.col("local_similar_priced_houses"), min_local_similar_priced_houses, max_local_similar_priced_houses)
+postcode_weights = postcode_weights.withColumns({
+    "postcode_revenue_weight":
+    calculate_weight(f.col("postcode_revenue"), min_postcode_revenue, max_postcode_revenue),
+    "postcode_quantity_weight":
+    calculate_weight(f.col("postcode_quantity"), min_postcode_quantity, max_postcode_quantity),
+    "postcode_similar_priced_houses_weight":
+    calculate_weight(f.col("local_similar_priced_houses"), min_postcode_similar_priced_houses, max_postcode_similar_priced_houses)
+
 })
 
-weights.show()
+postcode_house_type_quantity = csv_df.groupBy("postcode_district").agg(
+    f.sum(f.when(f.col("house_type") == "D", 1).otherwise(0)).alias("D_type"),
+    f.sum(f.when(f.col("house_type") == "S", 1).otherwise(0)).alias("S_type"),
+    f.sum(f.when(f.col("house_type") == "T", 1).otherwise(0)).alias("T_type"),
+    f.sum(f.when(f.col("house_type") == "F", 1).otherwise(0)).alias("F_type"),
+    f.sum(f.when(f.col("house_type") == "O", 1).otherwise(0)).alias("O_type"),
+)
+
+postcode_min_max_house_types = postcode_house_type_quantity.select(
+    f.min(f.col("D_type")).alias("D_type_min"),
+    f.min(f.col("D_type")).alias("D_type_max"),
+    f.min(f.col("S_type")).alias("S_type_min"),
+    f.min(f.col("S_type")).alias("S_type_max"),
+    f.min(f.col("T_type")).alias("T_type_min"),
+    f.min(f.col("T_type")).alias("T_type_max"),
+    f.min(f.col("F_type")).alias("F_type_min"),
+    f.min(f.col("F_type")).alias("F_type_max"),
+    f.min(f.col("O_type")).alias("O_type_min"),
+    f.min(f.col("O_type")).alias("O_type_max")
+).collect()[0]
+
+postcode_local_house_type_weight = postcode_house_type_quantity.withColumns({
+    "D_type_weight": calculate_weight(
+        f.col("D_type"), postcode_min_max_house_types["D_type_min"], postcode_min_max_house_types["D_type_max"]
+    ),
+    "S_type_weight": calculate_weight(
+        f.col("S_type"), postcode_min_max_house_types["S_type_min"], postcode_min_max_house_types["S_type_max"]
+    ),
+    "T_type_weight": calculate_weight(
+        f.col("T_type"), postcode_min_max_house_types["T_type_min"], postcode_min_max_house_types["T_type_max"]
+    ),
+    "F_type_weight": calculate_weight(
+        f.col("F_type"), postcode_min_max_house_types["F_type_min"], postcode_min_max_house_types["F_type_max"]
+    ),
+    "O_type_weight": calculate_weight(
+        f.col("O_type"), postcode_min_max_house_types["O_type_min"], postcode_min_max_house_types["O_type_max"]
+    ),
+})
+
+
+
+
+# Local county weight
+
+min_county_revenue = county_weights.select(f.min("local_revenue_per_property")).collect()[0][0]
+max_county_revenue = county_weights.select(f.max("local_revenue_per_property")).collect()[0][0]
+
+min_county_quantity = county_weights.select(f.min("local_average_quantity_property_sold")).collect()[0][0]
+max_county_quantity = county_weights.select(f.max("local_average_quantity_property_sold")).collect()[0][0]
+
+min_county_similar_priced_houses = county_weights.select(f.min("local_similar_priced_houses")).collect()[0][0]
+max_county_similar_priced_houses = county_weights.select(f.max("local_similar_priced_houses")).collect()[0][0]
+
+
+
+county_weights = county_weights.withColumns({
+    "local_revenue_weight": calculate_weight(f.col("local_revenue_per_property"), min_county_revenue, max_county_revenue),
+    "local_quantity_weight": calculate_weight(f.col("local_average_quantity_property_sold"), min_county_quantity, max_county_quantity),
+    "local_similar_priced_houses_weight": calculate_weight(f.col("local_similar_priced_houses"), min_county_similar_priced_houses, max_county_similar_priced_houses)
+})
+
+county_weights.show()
 
 
 # Local house type weights
 
-local_house_type_quantity = csv_df.groupBy("county").agg(
+county_local_house_type_quantity = csv_df.groupBy("county").agg(
     f.sum(f.when(f.col("house_type") == "D", 1).otherwise(0)).alias("D_type"),
     f.sum(f.when(f.col("house_type") == "S", 1).otherwise(0)).alias("S_type"),
     f.sum(f.when(f.col("house_type") == "T", 1).otherwise(0)).alias("T_type"),
@@ -148,9 +226,9 @@ local_house_type_quantity = csv_df.groupBy("county").agg(
 
 )
 
-local_house_type_quantity.show()
+county_local_house_type_quantity.show()
 
-min_max_house_types = local_house_type_quantity.select(
+county_min_max_house_types = county_local_house_type_quantity.select(
     f.min(f.col("D_type")).alias("D_type_min"),
     f.max(f.col("D_type")).alias("D_type_max"),
     f.min(f.col("S_type")).alias("S_type_min"),
@@ -164,21 +242,21 @@ min_max_house_types = local_house_type_quantity.select(
 ).collect()[0]
 
 
-local_house_type_weight = local_house_type_quantity.withColumns({
+county_local_house_type_weight = county_local_house_type_quantity.withColumns({
     "D_type_weight": calculate_weight(
-        f.col("D_type"), min_max_house_types["D_type_min"], min_max_house_types["D_type_max"]
+        f.col("D_type"), county_min_max_house_types["D_type_min"], county_min_max_house_types["D_type_max"]
     ),
     "S_type_weight": calculate_weight(
-        f.col("S_type"), min_max_house_types["S_type_min"], min_max_house_types["S_type_max"]
+        f.col("S_type"), county_min_max_house_types["S_type_min"], county_min_max_house_types["S_type_max"]
     ),
     "T_type_weight": calculate_weight(
-        f.col("T_type"), min_max_house_types["T_type_min"], min_max_house_types["T_type_max"]
+        f.col("T_type"), county_min_max_house_types["T_type_min"], county_min_max_house_types["T_type_max"]
     ),
     "F_type_weight": calculate_weight(
-        f.col("F_type"), min_max_house_types["F_type_min"], min_max_house_types["F_type_max"]
+        f.col("F_type"), county_min_max_house_types["F_type_min"], county_min_max_house_types["F_type_max"]
     ),
     "O_type_weight": calculate_weight(
-        f.col("O_type"), min_max_house_types["O_type_min"], min_max_house_types["O_type_max"]
+        f.col("O_type"), county_min_max_house_types["O_type_min"], county_min_max_house_types["O_type_max"]
     )
 })
 
@@ -294,9 +372,15 @@ df_dates_statistics =  df_dates_statistics.orderBy("date_sold")
 
 # Normalise date_statistics
 
-user_county_weights = weights.filter(f.col("county") == test_user_data["county"]).collect()[0]
-user_house_type_weights = local_house_type_weight.filter(
+user_county_weights = county_weights.filter(f.col("county") == test_user_data["county"]).collect()[0]
+user_county_house_type_weights = county_local_house_type_weight.filter(
     f.col("county") == test_user_data["county"]
+).collect()[0]
+
+user_postcode_weights = postcode_weights.filter(f.col("postcode_district") == postcode_district).collect()[0]
+
+user_postcode_house_type_weights = postcode_local_house_type_weight.filter(
+    f.col("postcode_district") == postcode_district
 ).collect()[0]
 
 
@@ -315,14 +399,30 @@ date_statistics_normalised = df_dates_statistics.select(
 
     # county_house_type_quantity
 
-
+    #normalise_factor(f.col("county_house_type_quantity"), )
 
     # postcode revenue
 
-    normalise_factor(f.col("postcode_revenue"))
-
+    normalise_factor(f.col("postcode_revenue"), user_postcode_weights["postcode_revenue"], user_postcode_weights["postcode_revenue_weight"]),
 
     #postcode quantity
+
+    normalise_factor(f.col("postcode_quantity"), user_postcode_weights["postcode_quantity"], user_postcode_weights["postcode_quantity_weight"]),
+
+    # postcode similar priced quantity
+
+    normalise_factor(f.col("postcode_similar_priced_quantity"), user_postcode_weights["postcode_similar_priced_houses"], user_postcode_weights["postcode_similar_priced_houses_weight"]),
+
+
+    # postcode house type quantity
+
+    normalise_factor(f.col("postcode_house_type_quantity"), postcode_house_type_quantity.filter(
+        f.col("postcode_district") == postcode_district
+    )[test_user_data["house_type"]],
+    postcode_local_house_type_weight.filter(
+        f.col("postcode_district") == postcode_district
+    )[test_user_data["house_type"] "_type"]
+    )
 )
 
 
