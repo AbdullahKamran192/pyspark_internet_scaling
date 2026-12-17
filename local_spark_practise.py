@@ -428,53 +428,26 @@ date_statistics_normalised = df_dates_statistics.select(
     ).alias("postcode_house_type_quantity")
 )
 
+# add daily score by summing all the other scores in date_statistics_normalised.
 
-# sum the normalised date statistics into weeks statistics
-
-week_statistics_normalised = date_statistics_normalised.groupBy(f.weekofyear('date_sold').alias('week')).agg(
-    f.sum('national_revenue').alias('week_national_revenue'),
-    f.sum('national_quantity').alias("'week_national_quantity"),
-    f.sum('county_revenue').alias('week_county_revenue'),
-    f.sum('county_quantity').alias('week_county_quantity'),
-    f.sum('county_similar_priced_quantity').alias('week_similar_priced_quantity'),
-    f.sum('county_house_type_quantity').alias('week_county_house_type_quantity'),
-    f.sum('postcode_revenue').alias('week_postcode_revenue'),
-    f.sum('postcode_quantity').alias('week_postcode_quantity'),
-    f.sum("postcode_similar_priced_quantity").alias('week_postcode_similar_priced_quantity'),
-    f.sum('postcode_house_type_quantity').alias("week_postcode_house_type_quantity")
+date_statistics_normalised = date_statistics_normalised.withColumn(
+    "daily_score",
+    f.col("national_revenue") +
+    f.col("national_quantity") +
+    f.col("county_revenue") +
+    f.col("county_quantity") +
+    f.col("county_similar_priced_quantity") +
+    f.col("county_house_type_quantity") +
+    f.col("postcode_revenue") +
+    f.col("postcode_quantity") +
+    f.col("postcode_similar_priced_quantity") +
+    f.col("postcode_house_type_quantity")
 )
 
-
-week_statistics_normalised_ordered = week_statistics_normalised.orderBy(f.to_timestamp(f.col("date_sold"), "yyyy-MM-dd HH:mm:ss"))
-
-
-
-
-
-# df_dates = (
-#     spark.range(1)
-#     .select(
-#         f.explode(
-#             f.sequence(
-#                 f.to_date(f.lit(start_date)),
-#                 f.to_date(f.lit(last_date)),
-#                 f.expr("INTERVAL 1 DAY")
-#             )
-#         ).alias("date")
-#     )
-# )
-
-# df_dates.show(50)
-
-
-
-
-
-
-
-
-
-
+week_statistics_normalised = date_statistics_normalised.groupBy(
+    f.weekofyear("date_sold").alias("week")).agg(
+        f.round(f.sum("daily_score") * 100, 2).alias("weekly_score")
+    ).orderBy("week")
 
 
 # Write weights dataframe to a csv file.
@@ -482,19 +455,3 @@ week_statistics_normalised_ordered = week_statistics_normalised.orderBy(f.to_tim
 output_path = "file:///home/user/Desktop/pyspark/output"
 
 week_statistics_normalised.coalesce(1).write.csv(output_path, header=True, mode="overwrite")
-
-
-
-
-# print(total_national_house_revenue)
-# print(total_national_house_quantity)
-# print(detached_houses)
-
-
-#csv_df.select(csv_df.house_type, csv_df.tenure_duration).show()
-
-# csv_df.show()
-
-#df.filter(df.age > 3).show()
-
-#df.select(df.house_).show()
