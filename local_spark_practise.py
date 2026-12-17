@@ -134,7 +134,7 @@ min_postcode_revenue = postcode_weights.select(f.min("postcode_revenue")).collec
 max_postcode_revenue = postcode_weights.select(f.max("postcode_revenue")).collect()[0][0]
 
 min_postcode_quantity = postcode_weights.select(f.min("postcode_quantity")).collect()[0][0]
-max_postcode_quantity = postcode_weights.select(f.min("postcode_quantity")).collect()[0][0]
+max_postcode_quantity = postcode_weights.select(f.max("postcode_quantity")).collect()[0][0]
 
 min_postcode_similar_priced_houses = postcode_weights.select(f.min("postcode_similar_priced_houses")).collect()[0][0]
 max_postcode_similar_priced_houses = postcode_weights.select(f.max("postcode_similar_priced_houses")).collect()[0][0]
@@ -334,14 +334,14 @@ df_dates_statistics = csv_df.groupBy("date_sold").agg(
     # postcode revenue
 
     f.sum(
-        f.when(postcode_district == f.split(f.col("postcode"), ' ')[0], f.col("house_value")).otherwise(0)
+        f.when(postcode_district == f.col("postcode_district"), f.col("house_value")).otherwise(0)
     ).alias("postcode_revenue"),
 
 
     #postcode_quantity
 
     f.sum(
-        f.when(postcode_district == f.split(f.col("postcode"), ' ')[0], 1).otherwise(0)
+        f.when(postcode_district == f.col("postcode_district"), 1).otherwise(0)
     ).alias("postcode_quantity"),
 
     #postcode_house_type_quantity
@@ -412,7 +412,7 @@ date_statistics_normalised = df_dates_statistics.select(
 
     #postcode quantity
 
-    normalise_factor(f.col("postcode_quantity"), user_postcode_weights["postcode_sold_quantity"], user_postcode_weights["postcode_quantity_weight"]).alias("postcode_quantity"),
+    normalise_factor(f.col("postcode_quantity"), user_postcode_weights["postcode_quantity"], user_postcode_weights["postcode_quantity_weight"]).alias("postcode_quantity"),
 
     # postcode similar priced quantity
 
@@ -427,6 +427,26 @@ date_statistics_normalised = df_dates_statistics.select(
         user_postcode_house_type_weights[house_type + "_type_weight"]
     ).alias("postcode_house_type_quantity")
 )
+
+
+# sum the normalised date statistics into weeks statistics
+
+week_statistics_normalised = date_statistics_normalised.groupBy(f.weekofyear('date_sold').alias('week')).agg(
+    f.sum('national_revenue').alias('week_national_revenue'),
+    f.sum('national_quantity').alias("'week_national_quantity"),
+    f.sum('county_revenue').alias('week_county_revenue'),
+    f.sum('county_quantity').alias('week_county_quantity'),
+    f.sum('county_similar_priced_quantity').alias('week_similar_priced_quantity'),
+    f.sum('county_house_type_quantity').alias('week_county_house_type_quantity'),
+    f.sum('postcode_revenue').alias('week_postcode_revenue'),
+    f.sum('postcode_quantity').alias('week_postcode_quantity'),
+    f.sum("postcode_similar_priced_quantity").alias('week_postcode_similar_priced_quantity'),
+    f.sum('postcode_house_type_quantity').alias("week_postcode_house_type_quantity")
+)
+
+
+week_statistics_normalised_ordered = week_statistics_normalised.orderBy(f.to_timestamp(f.col("date_sold"), "yyyy-MM-dd HH:mm:ss"))
+
 
 
 
@@ -461,7 +481,7 @@ date_statistics_normalised = df_dates_statistics.select(
 
 output_path = "file:///home/user/Desktop/pyspark/output"
 
-date_statistics_normalised.coalesce(1).write.csv(output_path, header=True, mode="overwrite")
+week_statistics_normalised.coalesce(1).write.csv(output_path, header=True, mode="overwrite")
 
 
 
