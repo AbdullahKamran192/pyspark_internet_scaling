@@ -1,6 +1,7 @@
 from pyspark.sql import SparkSession
 import sys
 from pyspark.sql import functions as f
+import json
 
 def calculate_weight(column, min_value, max_value):
 
@@ -52,17 +53,20 @@ csv_df = csv_df.withColumn("postcode_district", f.split(f.col("postcode"), " ")[
 
 # Test user data
 
-test_user_data = {
-    "house_value": 500000,
-    "house_type": "D",
-    "postcode": "GU2 9XH",
-    "county": "SURREY"
-}
+# provided_user_inputs = {
+#     "house_value": 500000,
+#     "house_type": "D",
+#     "postcode": "GU1 5RF",
+#     "county": "SURREY"
+# }
+
+with open("user_inputs.json", "r") as file:
+    provided_user_inputs = json.load(file)
 
 similar_house_price_factor = 0.1
 
-house_value_high = test_user_data["house_value"] + (test_user_data["house_value"] * similar_house_price_factor)
-house_value_low = test_user_data["house_value"] - (test_user_data["house_value"] * similar_house_price_factor)
+house_value_high = provided_user_inputs["house_value"] + (provided_user_inputs["house_value"] * similar_house_price_factor)
+house_value_low = provided_user_inputs["house_value"] - (provided_user_inputs["house_value"] * similar_house_price_factor)
 
 
 # National Data
@@ -283,7 +287,7 @@ start_date = csv_df.select(f.min("date_sold")).collect()[0][0]
 last_date = csv_df.select(f.max("date_sold")).collect()[0][0]
 
 
-postcode_district = test_user_data["postcode"].partition(" ")[0]
+postcode_district = provided_user_inputs["postcode"].partition(" ")[0]
 
 # df_dates_statistics = csv_df.select('date_sold')
 
@@ -293,7 +297,7 @@ postcode_district = test_user_data["postcode"].partition(" ")[0]
 #     "national_revenue": csv_df.filter(f.col("date_sold") == csv_df.date_sold).agg(f.sum(csv_df.house_value)).collect()[0][0],
 #     "national_quantity": csv_df.filter(f.col("date_sold") == csv_df.date_sold).agg(f.count("*")),
 #     "county_revenue": csv_df.filter(
-#         (f.col("date_sold") == csv_df.date_sold) & (f.col("county") == test_user_data["county"])
+#         (f.col("date_sold") == csv_df.date_sold) & (f.col("county") == provided_user_inputs["county"])
 #     ).agg(f.sum(csv_df.house_value)).collect()[0][0]
 
 # })
@@ -304,18 +308,18 @@ df_dates_statistics = csv_df.groupBy("date_sold").agg(
     f.count("*").alias("national_quantity"),
 
     f.sum(
-        f.when(f.col("county") == test_user_data["county"], f.col("house_value")).otherwise(0)
+        f.when(f.col("county") == provided_user_inputs["county"], f.col("house_value")).otherwise(0)
     ).alias("county_revenue"),
 
     f.sum(
-        f.when(f.col("county") == test_user_data["county"], 1).otherwise(0)
+        f.when(f.col("county") == provided_user_inputs["county"], 1).otherwise(0)
     ).alias("county_quantity"),
 
     # county similar priced quantity
 
     f.sum(
         f.when(
-            (f.col("county") == test_user_data["county"]) &
+            (f.col("county") == provided_user_inputs["county"]) &
             (house_value_low < f.col("house_value")) & 
             (f.col("house_value") < house_value_high), 1).otherwise(0)
     ).alias("county_similar_priced_quantity"),
@@ -324,7 +328,7 @@ df_dates_statistics = csv_df.groupBy("date_sold").agg(
 
     f.sum(
         f.when(
-            (f.col("county") == test_user_data["county"]) & (f.col("house_type") == test_user_data["house_type"]),
+            (f.col("county") == provided_user_inputs["county"]) & (f.col("house_type") == provided_user_inputs["house_type"]),
             1
         ).otherwise(0)
     ).alias("county_house_type_quantity"),
@@ -349,7 +353,7 @@ df_dates_statistics = csv_df.groupBy("date_sold").agg(
     f.sum(
         f.when(
             (f.split(f.col("postcode"), " ")[0] == postcode_district) &
-            (f.col("house_type") == test_user_data["house_type"]), 1
+            (f.col("house_type") == provided_user_inputs["house_type"]), 1
         ).otherwise(0)
     ).alias("postcode_house_type_quantity"),
 
@@ -372,9 +376,9 @@ df_dates_statistics =  df_dates_statistics.orderBy("date_sold")
 
 # Normalise date_statistics
 
-user_county_weights = county_weights.filter(f.col("county") == test_user_data["county"]).collect()[0]
+user_county_weights = county_weights.filter(f.col("county") == provided_user_inputs["county"]).collect()[0]
 user_county_house_type_weights = county_local_house_type_weight.filter(
-    f.col("county") == test_user_data["county"]
+    f.col("county") == provided_user_inputs["county"]
 ).collect()[0]
 
 user_postcode_weights = postcode_weights.filter(f.col("postcode_district") == postcode_district).collect()[0]
@@ -383,7 +387,7 @@ user_postcode_house_type_weights = postcode_local_house_type_weight.filter(
     f.col("postcode_district") == postcode_district
 ).collect()[0]
 
-house_type = test_user_data["house_type"]
+house_type = provided_user_inputs["house_type"]
 
 date_statistics_normalised = df_dates_statistics.select(
     "date_sold",
@@ -452,6 +456,13 @@ week_statistics_normalised = date_statistics_normalised.groupBy(
 
 # Write weights dataframe to a csv file.
 
-output_path = "file:///home/user/Desktop/pyspark/output"
+# output_path = "file:///home/user/Desktop/pyspark/output"
 
-week_statistics_normalised.coalesce(1).write.csv(output_path, header=True, mode="overwrite")
+# week_statistics_normalised.coalesce(1).write.csv(output_path, header=True, mode="overwrite")
+
+final_week_statistics = {}
+
+for row in week_statistics_normalised.collect():
+    final_week_statistics[row["week"]] = row["weekly_score"]
+
+print(json.dumps(final_week_statistics))
